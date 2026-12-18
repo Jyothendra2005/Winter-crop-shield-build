@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { Bell, ChevronDown, ChevronRight, CloudFog, Droplets, Leaf, MapPin, Menu, Moon, Plus, Search, ShieldCheck, ShieldAlert, Snowflake, Sprout, Sun, Thermometer, Upload, Wind, X, Languages, CircleHelp, ArrowUpRight, Check, Volume2 } from 'lucide-react'
+import { Bell, ChevronDown, ChevronRight, CloudFog, Copy, Download, Droplets, Leaf, MapPin, Menu, Moon, Plus, Search, ShieldCheck, ShieldAlert, Snowflake, Sprout, Sun, Thermometer, Upload, Wind, X, Languages, CircleHelp, ArrowUpRight, Check, Volume2 } from 'lucide-react'
 
 const forecast = [
   { time: '6 PM', temp: 12, humidity: 78, frost: 22 },
@@ -15,6 +15,16 @@ const forecast = [
   { time: '3 PM', temp: 17, humidity: 54, frost: 8 },
 ]
 const crops = ['Potato', 'Wheat', 'Tomato', 'Mustard', 'Chickpea']
+const flowSteps = [
+  'Farmer Profile & Farm Setup',
+  'Hourly Weather Data Collection (Open-Meteo)',
+  'Deterministic Risk Engine (Frost vs. Fungal Disease)',
+  'Interactive Dashboard & 24–48 Hr Risk Timeline',
+  'Leaf Photo Upload → S3 → Amazon Bedrock Diagnosis (Optional)',
+  'Multilingual Advisory (EN / HI / TE) + Optional Polly Audio',
+  'Automated Background Checks (EventBridge + Lambda) → SNS Alerts',
+]
+const flowText = flowSteps.map((step, index) => `${index + 1}. ${step}${index < flowSteps.length - 1 ? '\n   ↓' : ''}`).join('\n')
 const copy = {
   English: { greeting: 'Good morning', subtitle: 'Here’s what your fields need today.', field: 'Your field', risk: 'Winter risk outlook', frost: 'Frost risk', disease: 'Disease-conducive risk', timeline: 'Next 24 hours', alert: 'Cold night ahead', alertText: 'Temperatures may reach 4°C around 3 AM. Consider a light irrigation before sunset to help protect your potato crop.', action: 'View safe steps', advisory: 'Today’s field note', advice: 'Keep an eye on the lower leaves after the fog lifts. Check for water-soaked patches before taking action.', diagnosis: 'Check a leaf', diagnosisText: 'Add a clear photo for an assistive assessment informed by local weather.', upload: 'Choose a leaf photo', alerts: 'Recent alerts', demo: 'DEMO FORECAST · NOT LIVE FIELD MEASUREMENTS' },
   Hindi: { greeting: 'सुप्रभात', subtitle: 'आज आपके खेतों के लिए जरूरी जानकारी।', field: 'आपका खेत', risk: 'सर्दी का जोखिम', frost: 'पाले का जोखिम', disease: 'रोग अनुकूल जोखिम', timeline: 'अगले 24 घंटे', alert: 'ठंडी रात आने वाली है', alertText: 'रात 3 बजे तापमान 4°C तक जा सकता है। आलू की फसल बचाने के लिए सूर्यास्त से पहले हल्की सिंचाई पर विचार करें।', action: 'सुरक्षित उपाय देखें', advisory: 'आज की खेत सलाह', advice: 'कोहरा छंटने के बाद निचली पत्तियों को देखें। कदम उठाने से पहले पानी जैसे धब्बों की जांच करें।', diagnosis: 'पत्ती की जांच करें', diagnosisText: 'मौसम के आधार पर सहायक आकलन के लिए साफ फोटो जोड़ें।', upload: 'पत्ती की फोटो चुनें', alerts: 'हाल की चेतावनियां', demo: 'डेमो पूर्वानुमान · खेत का माप नहीं' },
@@ -42,8 +52,28 @@ export default function Page() {
   const [farmLongitude, setFarmLongitude] = useState('81.85')
   const [farmAcreage, setFarmAcreage] = useState('2.4')
   const [growthStage, setGrowthStage] = useState('flowering')
+  const [flowNotice, setFlowNotice] = useState('')
   const t = copy[language]
   const disease = useMemo(() => crop === 'Potato' || crop === 'Tomato' ? 'HIGH' : 'MEDIUM', [crop])
+
+  const copyFlow = async () => {
+    try {
+      await navigator.clipboard.writeText(flowText)
+      setFlowNotice('Flow copied to clipboard')
+    } catch {
+      setFlowNotice('Clipboard access is unavailable in this browser')
+    }
+  }
+
+  const downloadFlow = () => {
+    const url = URL.createObjectURL(new Blob([flowText], { type: 'text/plain;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'winter-crop-shield-flow.txt'
+    link.click()
+    URL.revokeObjectURL(url)
+    setFlowNotice('Flow diagram downloaded as a text file')
+  }
 
   const selectPhoto = (file?: File) => {
     if (!file) return
@@ -95,7 +125,8 @@ export default function Page() {
             <article className="panel diagnosis-panel" id="diagnosis"><div className="panel-heading"><div><div className="section-overline">WEATHER-AWARE CHECK</div><h3>{t.diagnosis}</h3></div><span className="assistive-chip">ASSISTIVE ONLY</span></div><p className="diagnosis-desc">{t.diagnosisText}</p><label className="upload-zone" htmlFor="leaf-file"><input id="leaf-file" type="file" accept="image/jpeg,image/png,image/webp" onChange={e => selectPhoto(e.target.files?.[0])}/>{photo ? <img src={photo} alt="Selected leaf for assessment"/> : <span className="upload-icon"><Upload size={18}/></span>}<span className="upload-copy"><strong>{photo ? 'Photo ready for assessment' : t.upload}</strong><small>JPG, PNG or WebP · up to 5 MB</small></span><span className="browse-btn">Browse</span></label>{photo && <button className="diagnose-btn" onClick={() => setDiagnosis(true)}>{diagnosis ? <><Check size={15}/> Safe steps shown</> : 'Show safe next steps'}<ArrowUpRight size={15}/></button>}{diagnosis && <div className="diagnosis-result"><strong>Safe next steps · not a diagnosis</strong><p>Photo selected. A live Bedrock assessment needs the AWS backend configured. Check whether leaf marks are dry and crisp (possible cold injury) or spreading and water-soaked. This demo cannot diagnose disease.</p></div>}<div className="disclaimer"><ShieldAlert size={14}/> Assessment may be uncertain; ask a local agriculture expert before treatment.</div></article>
             <article className="panel alerts-panel" id="alerts"><div className="panel-heading"><div><div className="section-overline">YOUR NOTIFICATIONS</div><h3>{t.alerts}</h3></div><button className="small-action" onClick={() => setAlertSent(true)}><Plus size={14}/> Test alert</button></div><div className="alert-row"><div className="alert-type-icon high-alert"><Snowflake size={16}/></div><div className="alert-body"><strong>Frost watch · Tonight</strong><span>Minimum temperature likely near 4°C</span><time>Today, 10:24 AM</time></div><span className="unread-dot"/></div><div className="alert-row"><div className="alert-type-icon fog-alert"><CloudFog size={16}/></div><div className="alert-body"><strong>Dense fog advisory</strong><span>High humidity through early morning</span><time>Yesterday, 6:10 PM</time></div></div>{alertSent && <div className="sent-alert"><Check size={14}/> Test alert recorded in demo history</div>}<div className="alert-footer"><span>In-app alerts are active</span><span className="status-online"><i/> Active</span></div></article>
           </div>
-          <footer className="page-footer"><span>FIELDNOTE <i>·</i> WINTER CROP SHIELD</span><span>Forecast-based guidance, not field measurements. <a href="#diagnosis">How this works <ChevronRight size={12}/></a></span></footer>
+          <section className="flow-section" id="flow" aria-labelledby="flow-title"><h2 id="flow-title">High-Level Flow Diagram</h2><div className="flow-card"><div className="flow-toolbar"><strong>Plaintext</strong><div className="flow-actions"><button aria-label="Download flow diagram as text" title="Download as text" onClick={downloadFlow}><Download size={20}/></button><button aria-label="Copy flow diagram" title="Copy to clipboard" onClick={copyFlow}><Copy size={20}/></button></div></div><pre className="flow-plaintext">{flowText}</pre><span className="sr-only" aria-live="polite">{flowNotice}</span></div></section>
+          <footer className="page-footer"><span>FIELDNOTE <i>·</i> WINTER CROP SHIELD</span><span>Forecast-based guidance, not field measurements. <a href="#flow">How this works <ChevronRight size={12}/></a></span></footer>
         </div>
       </section>
       {showFarmForm && <div className="modal-backdrop"><section className="farm-dialog" role="dialog" aria-modal="true" aria-labelledby="farm-dialog-title"><div className="farm-dialog-heading"><div><div className="section-overline">FARM PROFILE</div><h2 id="farm-dialog-title">Add or update your field</h2></div><button className="icon-btn" aria-label="Close farm form" onClick={() => setShowFarmForm(false)}><X size={18}/></button></div><p className="farm-dialog-note">Demo preview only: profile changes are held in this browser session and are not sent to AWS.</p><form onSubmit={e => { e.preventDefault(); const values = new FormData(e.currentTarget); setFarmerName(String(values.get('farmerName'))); setFarmContact(String(values.get('contact'))); setFarmName(String(values.get('farmName'))); setFarmLocation(String(values.get('location'))); setFarmLatitude(String(values.get('latitude'))); setFarmLongitude(String(values.get('longitude'))); setFarmAcreage(String(values.get('acreage'))); setCrop(String(values.get('crop'))); setGrowthStage(String(values.get('growthStage'))); setLanguage(String(values.get('language')) as Language); document.documentElement.lang = values.get('language') === 'Hindi' ? 'hi' : values.get('language') === 'Telugu' ? 'te' : 'en'; setShowFarmForm(false) }}><div className="farm-form-grid"><label className="farm-form-field">Farmer name<input name="farmerName" defaultValue={farmerName} required maxLength={100}/></label><label className="farm-form-field">Contact number<input name="contact" type="tel" defaultValue={farmContact} required maxLength={40}/></label><label className="farm-form-field">Farm name<input name="farmName" defaultValue={farmName} required maxLength={100}/></label><label className="farm-form-field">Preferred language<select name="language" defaultValue={language}><option>English</option><option>Hindi</option><option>Telugu</option></select></label><label className="farm-form-field">Location<input name="location" defaultValue={farmLocation} required maxLength={100}/></label><label className="farm-form-field">Farm acreage<input name="acreage" type="number" min="0.1" max="10000" step="0.1" defaultValue={farmAcreage} required/></label><label className="farm-form-field">Latitude<input name="latitude" type="number" min="-90" max="90" step="any" defaultValue={farmLatitude} required/></label><label className="farm-form-field">Longitude<input name="longitude" type="number" min="-180" max="180" step="any" defaultValue={farmLongitude} required/></label><label className="farm-form-field">Crop<select name="crop" defaultValue={crop}>{crops.map(item => <option key={item}>{item}</option>)}</select></label><label className="farm-form-field">Growth stage<select name="growthStage" defaultValue={growthStage}><option value="seedling">Seedling</option><option value="vegetative">Vegetative</option><option value="flowering">Flowering</option><option value="maturity">Maturity</option></select></label></div><div className="farm-form-footer"><button type="button" className="cancel-btn" onClick={() => setShowFarmForm(false)}>Cancel</button><button type="submit" className="save-farm-btn"><Check size={15}/> Save farm profile</button></div></form></section></div>}
