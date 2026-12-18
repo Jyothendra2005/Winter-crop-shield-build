@@ -1,0 +1,10 @@
+packages:
+  - '.'
+  - 'frontend'
+  - 'backend'
+
+pmOnFail: ignore
+
+minimumReleaseAgeExclude:
+  - '@next/*'
+  - next
