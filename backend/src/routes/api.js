@@ -3,8 +3,9 @@ import { Router } from 'express'
 import { GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb'
 import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
-import { PublishCommand } from '@aws-sdk/client-sns'
-import { dynamo, s3, sns, useMockAws } from '../config/aws.js'
+import { PublishCommand, SubscribeCommand } from '@aws-sdk/client-sns'
+import { SynthesizeSpeechCommand } from '@aws-sdk/client-polly'
+import { dynamo, polly, s3, sns, useMockAws } from '../config/aws.js'
 import { getHourlyForecast } from '../services/weather/index.js'
 import { assessForecast } from '../services/riskEngine/index.js'
 import { assessLeaf } from '../services/ai/diagnosis.js'
@@ -15,7 +16,7 @@ const alerts = new Map()
 const table = process.env.DYNAMODB_TABLE_NAME
 const ok = (res, data, status = 200) => res.status(status).json({ success: true, data })
 const fail = (res, status, error) => res.status(status).json({ success: false, error })
-const validCoords = (lat, lon) => Number.isFinite(Number(lat)) && Number.isFinite(Number(lon)) && Math.abs(Number(lat)) <= 90 && Math.abs(Number(lon)) <= 180
+const validCoords = (lat, lon) => String(lat ?? '').trim() !== '' && String(lon ?? '').trim() !== '' && Number.isFinite(Number(lat)) && Number.isFinite(Number(lon)) && Math.abs(Number(lat)) <= 90 && Math.abs(Number(lon)) <= 180
 const putRecord = async (item) => {
   if (useMockAws) { records.set(item.id, item); return item }
   await dynamo.send(new PutCommand({ TableName: table, Item: item }))
@@ -40,13 +41,28 @@ const crops = new Set(['Potato', 'Wheat', 'Tomato', 'Mustard', 'Chickpea'])
 
 router.post('/farmers', async (req, res) => {
   try {
-    const { name, contact, language = 'English' } = req.body ?? {}
+    const { name, contact, language = 'English', receiveAlerts = false } = req.body ?? {}
     if (typeof name !== 'string' || name.trim().length < 2 || name.length > 100) return fail(res, 400, 'A valid farmer name is required')
-    if (typeof contact !== 'string' || contact.length > 40 || !/^[+\d][\d\s()-]{6,38}$/.test(contact)) return fail(res, 400, 'A valid contact number is required')
+    const cleanContact = typeof contact === 'string' ? contact.trim() : ''
+    const isEmail = cleanContact.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanContact)
+    const isPhone = cleanContact.length <= 40 && /^[+\d][\d\s()-]{6,38}$/.test(cleanContact)
+    if (!isEmail && !isPhone) return fail(res, 400, 'Enter a valid phone number or email address')
     if (!['English', 'Hindi', 'Telugu'].includes(language)) return fail(res, 400, 'Language must be English, Hindi, or Telugu')
-    const farmer = { id: randomUUID(), name: name.trim(), contact: contact.trim(), language, kind: 'farmer', createdAt: new Date().toISOString() }
+    if (typeof receiveAlerts !== 'boolean') return fail(res, 400, 'Alert consent must be true or false')
+    const farmer = { id: randomUUID(), name: name.trim(), contact: cleanContact, language, receiveAlerts, kind: 'farmer', createdAt: new Date().toISOString() }
     await putRecord(farmer)
-    return ok(res, farmer, 201)
+    let alertSubscription = 'not-requested'
+    if (receiveAlerts && !useMockAws && process.env.SNS_TOPIC_ARN) {
+      try {
+        const response = await sns.send(new SubscribeCommand({ TopicArn: process.env.SNS_TOPIC_ARN, Protocol: isEmail ? 'email' : 'sms', Endpoint: cleanContact, ReturnSubscriptionArn: true }))
+        alertSubscription = response.SubscriptionArn === 'PendingConfirmation' ? 'confirmation-required' : 'subscribed'
+      } catch {
+        alertSubscription = 'subscription-unavailable'
+      }
+    } else if (receiveAlerts) {
+      alertSubscription = 'in-app-only'
+    }
+    return ok(res, { ...farmer, alertSubscription }, 201)
   } catch { return fail(res, 500, 'Unable to save farmer') }
 })
 
@@ -58,10 +74,12 @@ router.get('/farmers/:id', async (req, res) => {
 router.post('/farms', async (req, res) => {
   try {
     const { farmerId, name, latitude, longitude, crop, acreage, growthStage } = req.body ?? {}
-    if (!farmerId || typeof name !== 'string' || !validCoords(latitude, longitude)) return fail(res, 400, 'Farmer, farm name, and valid coordinates are required')
+    if (typeof farmerId !== 'string' || !farmerId || typeof name !== 'string' || !name.trim() || name.length > 100 || !validCoords(latitude, longitude)) return fail(res, 400, 'Farmer, farm name, and valid coordinates are required')
     if (!crops.has(crop)) return fail(res, 400, 'Unsupported crop')
     if (!Number.isFinite(Number(acreage)) || Number(acreage) <= 0 || Number(acreage) > 10000) return fail(res, 400, 'Acreage must be greater than 0 and no more than 10,000')
-    const farm = { id: randomUUID(), farmerId, name: name.trim().slice(0, 100), latitude: Number(latitude), longitude: Number(longitude), crop, acreage: Number(acreage), growthStage: String(growthStage || 'vegetative').slice(0, 40), kind: 'farm', createdAt: new Date().toISOString() }
+    const farmer = await getRecord(farmerId)
+    if (!farmer || farmer.kind !== 'farmer') return fail(res, 404, 'Farmer not found')
+    const farm = { id: randomUUID(), farmerId, name: name.trim().slice(0, 100), latitude: Number(latitude), longitude: Number(longitude), crop, acreage: Number(acreage), growthStage: String(growthStage || 'vegetative').slice(0, 40), receiveAlerts: farmer.receiveAlerts === true, kind: 'farm', createdAt: new Date().toISOString() }
     await putRecord(farm)
     return ok(res, farm, 201)
   } catch { return fail(res, 500, 'Unable to save farm') }
@@ -114,14 +132,52 @@ router.post('/diagnosis', async (req, res) => {
 })
 
 router.post('/advisory', async (req, res) => {
-  const { crop, language = 'English', riskLevel = 'MEDIUM' } = req.body ?? {}
-  if (!crops.has(crop) || !['English', 'Hindi', 'Telugu'].includes(language) || !['LOW', 'MEDIUM', 'HIGH'].includes(riskLevel)) return fail(res, 400, 'Valid crop, language, and risk level are required')
+  const { crop, language = 'English', riskLevel = 'MEDIUM', includeAudio = false } = req.body ?? {}
+  if (!crops.has(crop) || !['English', 'Hindi', 'Telugu'].includes(language) || !['LOW', 'MEDIUM', 'HIGH'].includes(riskLevel) || typeof includeAudio !== 'boolean') return fail(res, 400, 'Valid crop, language, risk level, and audio preference are required')
   const guidance = {
-    English: `Forecast-based ${riskLevel.toLowerCase()} winter watch for ${crop}. Check several plants after fog clears. If frost is forecast, consider locally appropriate protective practices such as light irrigation before sunset; avoid waterlogging. Weather conditions alone do not confirm disease.`,
-    Hindi: `${crop} के लिए सर्दी का ${riskLevel.toLowerCase()} पूर्वानुमान। कोहरा छंटने के बाद कई पौधों की जांच करें। पाले की आशंका में स्थानीय रूप से उपयुक्त सुरक्षा उपाय अपनाएं; जलभराव से बचें। केवल मौसम से रोग की पुष्टि नहीं होती।`,
-    Telugu: `${crop} పంటకు శీతాకాల ${riskLevel.toLowerCase()} అంచనా. మంచు తొలగిన తర్వాత పలు మొక్కలను పరిశీలించండి. మంచు ప్రమాదం ఉంటే స్థానికంగా అనుకూలమైన రక్షణ చర్యలు తీసుకోండి; నీరు నిల్వ ఉండనివ్వకండి. వాతావరణం మాత్రమే వ్యాధిని నిర్ధారించదు.`,
+    English: {
+      text: `Forecast-based ${riskLevel.toLowerCase()} winter watch for ${crop}. Check several plants after fog clears. If frost is forecast, consider light irrigation before sunset; avoid waterlogging. Weather conditions alone do not confirm disease.`,
+      steps: [
+        { title: 'Before sunset', text: 'If frost is forecast, consider light irrigation. Avoid leaving standing water in the field.' },
+        { title: 'At first light', text: 'Check a few plants in different parts of the field. Note leaves that look dry, dark, or water-soaked.' },
+        { title: 'Before treating', text: 'Ask a local agriculture expert to confirm what you see. Do not choose treatment from weather risk alone.' },
+      ],
+    },
+    Hindi: {
+      text: `${crop} के लिए सर्दी का ${riskLevel.toLowerCase()} पूर्वानुमान। कोहरा छंटने के बाद कई पौधों की जांच करें। पाले की आशंका में हल्की सिंचाई पर विचार करें; जलभराव से बचें। केवल मौसम से रोग की पुष्टि नहीं होती।`,
+      steps: [
+        { title: 'सूर्यास्त से पहले', text: 'पाला आने का अनुमान हो तो हल्की सिंचाई पर विचार करें। खेत में पानी जमा न होने दें।' },
+        { title: 'सुबह जल्दी', text: 'खेत के अलग-अलग हिस्सों में कुछ पौधों को देखें। सूखी, गहरी या पानी जैसी दिखने वाली पत्तियों पर ध्यान दें।' },
+        { title: 'उपचार से पहले', text: 'फसल विशेषज्ञ से जांच करवाएं। केवल मौसम के जोखिम के आधार पर उपचार न चुनें।' },
+      ],
+    },
+    Telugu: {
+      text: `${crop} పంటకు శీతాకాల ${riskLevel.toLowerCase()} అంచనా. మంచు తొలగిన తర్వాత పలు మొక్కలను పరిశీలించండి. మంచు ప్రమాదం ఉంటే తేలికపాటి నీటిపారుదల చేయండి; నీరు నిల్వ ఉండనివ్వకండి. వాతావరణం మాత్రమే వ్యాధిని నిర్ధారించదు.`,
+      steps: [
+        { title: 'సూర్యాస్తమయానికి ముందు', text: 'మంచు అంచనా ఉంటే తేలికపాటి నీటిపారుదల చేయండి. పొలంలో నీరు నిల్వ ఉండనివ్వకండి.' },
+        { title: 'తెల్లవారుజామున', text: 'పొలంలోని వేర్వేరు ప్రాంతాల్లో కొన్ని మొక్కలను పరిశీలించండి. ఎండిన లేదా తడి మచ్చలున్న ఆకులను గమనించండి.' },
+        { title: 'చికిత్సకు ముందు', text: 'మీరు గమనించిన వాటిని వ్యవసాయ నిపుణుడితో నిర్ధారించండి. వాతావరణ ప్రమాదం మాత్రమే ఆధారంగా చికిత్స ఎంచుకోవద్దు.' },
+      ],
+    },
   }
-  return ok(res, { crop, language, riskLevel, text: guidance[language], generatedBy: 'deterministic-safe-guidance', disclaimer: 'General guidance, not a guaranteed diagnosis or pesticide recommendation.' })
+  const result = { crop, language, riskLevel, ...guidance[language], generatedBy: 'deterministic-safe-guidance', disclaimer: 'General guidance, not a guaranteed diagnosis or pesticide recommendation.' }
+  if (!includeAudio) return ok(res, result)
+  if (useMockAws) return ok(res, { ...result, audioAvailable: false, audioUnavailableReason: 'Polly is not connected in demo mode. Your written action plan is still available.' })
+  if (language === 'Telugu') return ok(res, { ...result, audioAvailable: false, audioUnavailableReason: 'Amazon Polly does not currently offer Telugu speech in this setup. Your written plan remains available.' })
+  try {
+    const response = await polly.send(new SynthesizeSpeechCommand({
+      Text: result.steps.map((step, index) => `${index + 1}. ${step.title}. ${step.text}`).join(' '),
+      TextType: 'text',
+      OutputFormat: 'mp3',
+      VoiceId: language === 'Hindi' ? 'Kajal' : 'Aditi',
+      LanguageCode: language === 'Hindi' ? 'hi-IN' : 'en-IN',
+    }))
+    const audioBytes = await response.AudioStream?.transformToByteArray()
+    if (!audioBytes) throw new Error('Polly returned no audio stream')
+    return ok(res, { ...result, audioAvailable: true, audioBase64: Buffer.from(audioBytes).toString('base64'), audioContentType: 'audio/mpeg' })
+  } catch {
+    return ok(res, { ...result, audioAvailable: false, audioUnavailableReason: 'Voice could not be prepared. Your written action plan is still available.' })
+  }
 })
 
 router.get('/alerts/:farmerId', async (req, res) => {

@@ -12,7 +12,7 @@ export async function getHourlyForecast({ latitude, longitude, timezone = 'Asia/
   const { hourly, timezone: resolvedTimezone } = await response.json()
   if (!hourly?.time?.length) throw new Error('Weather provider returned no hourly forecast')
   const rows = hourly.time.map((time, index) => ({
-    time,
+    time: resolvedTimezone === 'Asia/Kolkata' ? `${time}+05:30` : `${time}Z`,
     temperature_2m: hourly.temperature_2m[index],
     relative_humidity_2m: hourly.relative_humidity_2m[index],
     dew_point_2m: hourly.dew_point_2m[index],

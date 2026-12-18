@@ -4,8 +4,9 @@ A winter crop risk demonstration for Indian farmers, built for Winter Hacks (Bha
 
 ## What is included
 
-- Responsive, multilingual dashboard preview in the existing Next.js app scaffold.
-- Separate frost and disease-conducive estimates, hourly forecast visualization, advisory cards, leaf-photo selection/validation, and in-app alert interactions.
+- Guided Vite frontend flow at `/register`, `/dashboard`, `/diagnose`, `/advisory`, and `/alerts`, with responsive desktop step navigation and mobile bottom tabs.
+- Separate frost and disease-conducive estimates, live hourly forecast visualization, three-step multilingual advice, leaf-photo upload/validation, and alert history/test actions.
+- The local Vite server proxies `/api` and `/health` to the mock API on port 4000; set `VITE_API_BASE_URL` for a deployed API endpoint.
 - Express API source in `backend/`, wrapped for Lambda by `backend/lambda.js`.
 - Open-Meteo hourly weather service and deterministic crop risk engine independent of AI.
 - Optional AWS SDK v3 clients for DynamoDB, S3, Bedrock Converse, SNS and Polly.
@@ -13,7 +14,9 @@ A winter crop risk demonstration for Indian farmers, built for Winter Hacks (Bha
 
 ## Preview app
 
-The primary workspace preview is the existing Next.js app scaffold. A deployable Vite SPA also lives in `frontend/`, using the same React dashboard and shared design styles. To build that deployment target, install dependencies in `frontend/` and use its `build` script; its Vercel SPA rewrite is included.
+The guided five-step app is the Vite SPA in `frontend/`. For a Vercel deployment of this frontend, set the project root directory to `frontend/`; its SPA rewrite is included. From the repository root, build it with `pnpm --filter winter-crop-shield-frontend build`. The older Next.js scaffold remains available as a separate preview.
+
+With AWS mock mode enabled, API records are in process memory and the farmer profile lives only in the current browser session. A reload starts at registration. Live persistence requires the configured DynamoDB backend; the preview does not connect to AWS.
 
 ## Backend
 
