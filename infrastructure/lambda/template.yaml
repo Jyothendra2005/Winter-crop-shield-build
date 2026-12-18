@@ -64,7 +64,7 @@ Resources:
   ApiFunction:
     Type: AWS::Lambda::Function
     Properties:
-      Runtime: nodejs20.x
+      Runtime: nodejs24.x
       Handler: lambda.handler
       Role: !GetAtt ApiFunctionRole.Arn
       Timeout: 30
@@ -146,7 +146,7 @@ Resources:
   ScheduledRiskFunction:
     Type: AWS::Lambda::Function
     Properties:
-      Runtime: nodejs20.x
+      Runtime: nodejs24.x
       Handler: src/services/scheduledRisk.handler
       Role: !GetAtt ScheduledRiskFunctionRole.Arn
       Timeout: 300
