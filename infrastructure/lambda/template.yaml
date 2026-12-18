@@ -52,10 +52,13 @@ Resources:
               - Effect: Allow
                 Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
                 Resource: !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}
+              - Effect: Allow
+                Action: [polly:SynthesizeSpeech]
+                Resource: '*'
               - !If
                 - HasSnsTopic
                 - Effect: Allow
-                  Action: [sns:Publish]
+                  Action: [sns:Publish, sns:Subscribe]
                   Resource: !Ref SnsTopicArn
                 - !Ref AWS::NoValue
   ApiFunction:
@@ -132,8 +135,14 @@ Resources:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
-                Action: [dynamodb:PutItem, dynamodb:Scan]
+                Action: [dynamodb:PutItem, dynamodb:Scan, dynamodb:UpdateItem]
                 Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${ExistingDataTable}
+              - !If
+                - HasSnsTopic
+                - Effect: Allow
+                  Action: [sns:Publish]
+                  Resource: !Ref SnsTopicArn
+                - !Ref AWS::NoValue
   ScheduledRiskFunction:
     Type: AWS::Lambda::Function
     Properties:
@@ -150,6 +159,7 @@ Resources:
           USE_MOCK_AWS: 'false'
           AWS_REGION: !Ref AWS::Region
           DYNAMODB_TABLE_NAME: !Ref ExistingDataTable
+          SNS_TOPIC_ARN: !Ref SnsTopicArn
   RiskSchedule:
     Type: AWS::Events::Rule
     Properties:
